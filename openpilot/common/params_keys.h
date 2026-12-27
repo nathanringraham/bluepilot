@@ -406,6 +406,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BPSceneRoadMotion", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"BPSceneDashedLines", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPSceneLeadVehicle", {PERSISTENT | BACKUP, BOOL, "1"}},
+    {"BPMultiCarIcons", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPSceneGround", {PERSISTENT | BACKUP, BOOL, "0"}},  // rendered world: grass and a gravel shoulder beside the road
     {"BPSceneScenery", {PERSISTENT | BACKUP, BOOL, "0"}},  // rendered world: grass, hills, trees and a sky that follows the sun
     {"BPSceneSky", {PERSISTENT | BACKUP, INT, "0"}},  // rendered world scenery sky: 0=auto (follows the sun), 1=day, 2=dusk, 3=night

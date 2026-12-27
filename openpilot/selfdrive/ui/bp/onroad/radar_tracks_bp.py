@@ -7,14 +7,20 @@ import raylib_nb as rl
 from openpilot.bluepilot.ui.radar_tracks import MAX_AGE_NS, extra_tracks
 
 
-def current_tracks(state, *, hide_close_second=False):
+def fresh_scan(state, *, traffic=False) -> bool:
   sm = state.sm
   if not sm.valid.get("radarTracks") or not state.received_since_started("radarTracks"):
-    return []
+    return False
   now = time.monotonic()
-  if any(not sm.valid[name] or not 0 <= now - sm.recv_time[name] <= MAX_AGE_NS / 1e9 for name in ("radarTracks", "modelV2")):
-    return []
-  if abs(sm.logMonoTime["modelV2"] - sm.logMonoTime["radarTracks"]) > MAX_AGE_NS:
+  services = ("radarTracks", "modelV2", "carState", "radarState") if traffic else ("radarTracks", "modelV2")
+  if any(not sm.valid[name] or not 0 <= now - sm.recv_time[name] <= MAX_AGE_NS / 1e9 for name in services):
+    return False
+  return abs(sm.logMonoTime["modelV2"] - sm.logMonoTime["radarTracks"]) <= MAX_AGE_NS
+
+
+def current_tracks(state, *, hide_close_second=False):
+  sm = state.sm
+  if not fresh_scan(state):
     return []
   radar = sm["radarState"] if sm.valid["radarState"] else None
   return extra_tracks(sm["radarTracks"], radar, hide_close_second=hide_close_second)

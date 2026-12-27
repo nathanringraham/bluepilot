@@ -104,15 +104,15 @@ class TestUiFrames(unittest.TestCase):
   # theme pack cases: one per folder in openpilot/selfdrive/assets/bp_themes (11), plus any user packs in /data/bp_themes
   def test_tici_onroad(self):
     # onroad_cases: 42 3X-only + 30 shared (including radar tracks on and off) + 11 theme packs; vision overlay
-    # motion, main layout, controls debug panel; the eGPU icon style's 10 cases beside the badge's (#697); and BP view's
+    # motion, nearby traffic, main layout, controls debug panel; the eGPU icon style's 10 cases beside the badge's (#697); and BP view's
     # screen, with and without its settings
-    self._check("tici", "onroad/", 42 + 30 + 11 + 3 + 10 + 2)
+    self._check("tici", "onroad/", 42 + 30 + 11 + 4 + 10 + 2)
 
   def test_tici_settings(self):
-    # One per settings panel, radar overlay size, Lanefull locked, Big Model states, the Jetson stats states, the Software
+    # One per settings panel, radar overlay size, multiple car icons, Lanefull locked, Big Model states, the Jetson stats states, the Software
     # panel states and history, the Steering Database card's states and with the setting off, the Big Model log view
     # with and without lines, and the sidebar's Companion and BluePilot shortcuts.
-    self._check("tici", "settings/", 19 + 1 + 1 + 18 + JETSON_STATS_STATES + UPDATER_STATES + SOFTWARE_HISTORY +
+    self._check("tici", "settings/", 19 + 2 + 1 + 18 + JETSON_STATS_STATES + UPDATER_STATES + SOFTWARE_HISTORY +
                 COMMA_UTILITY_STATES + UTILITIES_KEY_STATES + REPAIR_STATES + RESET_PHASES + SUBMODULE_STATES +
                 STEERING_DATABASE_STATES + 1 + 2 + 2)
 

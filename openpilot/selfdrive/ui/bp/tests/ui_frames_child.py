@@ -45,6 +45,7 @@ from openpilot.selfdrive.ui.bp.tests.ui_frames_fan import draw_fan_control
 from openpilot.selfdrive.ui.bp.tests.ui_frames_update_sheet import draw_update_sheet
 from openpilot.selfdrive.ui.bp.tests.ui_frames_companion_pairing import check_pairing_qr, draw_companion_pairing, draw_companion_phones, draw_first_boot_pairing
 from openpilot.selfdrive.ui.bp.tests.ui_frames_companion_wifi import draw_companion_wifi_approval
+from openpilot.selfdrive.ui.bp.tests.ui_frames_multi_car import check_multi_car, check_traffic
 from openpilot.selfdrive.ui.bp.tests.ui_frames_repairs import draw_mici_repairs, draw_tici_repairs
 from openpilot.selfdrive.ui.bp.tests.ui_frames_remote_support import draw_mici_remote_support
 from openpilot.selfdrive.ui.bp.tests.ui_frames_settings_shortcut import draw_settings_shortcut
@@ -152,7 +153,7 @@ DISPLAY_PARAMS = ("BPShowRadarTracks", "FordPrefShowRadarLeadOverlay", "FordPref
                   "mici_hide_onroad_fade", "FordPrefHybridBatteryStatus", "FordPrefHybridPowerFlow", "FordPrefGaugeStyle", "RainbowMode",
                   "NavigationEnabled", "NavDestination", "CustomModelPathColor", "BPShowMadsBeam", "TorqueBar",
                   "FordPrefHybridPowerFlowAlternate", "DevUIInfo", "BPEgpuBadge", "BPEgpuBadgeBar", "BPEgpuBadgeStyle", "BPDrivingScene", "BPSceneRoadMotion",
-                  "BPSceneDashedLines", "BPSceneLeadVehicle", "BPSceneScenery", "BPSceneGround", "BPSceneSky",
+                  "BPSceneDashedLines", "BPSceneLeadVehicle", "BPMultiCarIcons", "BPSceneScenery", "BPSceneGround", "BPSceneSky",
                   "BPSceneMapRoads", "BPLaneChangeAnimation", "BPParkSensors",
                   "BPShowConfidenceBall")
 
@@ -615,6 +616,8 @@ def main() -> None:
       attempt(f"onroad/{name}", run)
 
     if FAMILY == "tici":
+      check_traffic(view_cls, build_messages, feed, draw, attempt, send_frame, reset_theme_caches)
+
       def lead_overlay_tracks_lateral_motion():
         frames_after_shift = gui_app.target_fps * 3 // 10
 
@@ -1964,6 +1967,8 @@ def draw_tici_settings(layout, draw, attempt, calls) -> None:
   from openpilot.system.ui.lib.application import gui_app, MouseEvent, MousePos
 
   settings = layout._layouts[MainState.SETTINGS]
+
+  check_multi_car(layout, settings, attempt)
 
   def radar_overlay_size_persists():
     params = Params()

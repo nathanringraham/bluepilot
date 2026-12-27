@@ -67,6 +67,13 @@ Everything outside these folders is upstream's.
 The comma 3X and the comma four run different UI code. Upstream's names for them are **tici** (3X) and **mici**
 (four), and you will see both in paths and class names.
 
+**Driving View → Multiple Lead Car Icons** (`BPMultiCarIcons`, off by default) adds up to four blue cars
+to the 3X Minimal Rendered scene when Ford Radar Leads is active. Below 1 m/s or at standstill, only the
+primary lead can appear, if Lead Vehicle is on. Moving neighbors must stay outside the current lane and
+inside the detected road for three scans. The drawn road also limits where they appear. Radar can mistake
+other objects for cars. These sprites never shorten the path, receive lead readouts or affect vehicle control.
+Show Radar Tracks remains independent and can still show raw returns while parked.
+
 **Visuals → Show Radar Tracks** (`BPShowRadarTracks`, off by default) marks additional radar returns with
 small rings on the 3X camera and rendered roads and the comma four's camera view. Dashboard and Rad Racer
 omit the rings. The switch controls the display only. It does not enable a radar reader or change the two

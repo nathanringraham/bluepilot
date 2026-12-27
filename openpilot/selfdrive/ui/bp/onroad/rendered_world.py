@@ -209,6 +209,20 @@ def draw_strip(points, color: rl.Color) -> None:
 _QUAD_TRIS = np.array([0, 1, 2, 0, 2, 3])   # a quad given as a loop of 4 points, as two triangles
 
 
+# Simpler rear profile for neighboring traffic. Project all faces together instead of projecting every detail
+# of the primary car four more times. Each row is four (forward, right, height) corners in meters.
+_TRAFFIC_FACES = np.array([
+  [[0, -1, 0], [0, 1, 0], [4.6, 1, 0], [4.6, -1, 0]],                       # shadow
+  [[1, -.8, 1.48], [1, .8, 1.48], [3, .8, 1.48], [3, -.8, 1.48]],          # roof
+  [[0, -.9, 1.05], [0, .9, 1.05], [1, .8, 1.48], [1, -.8, 1.48]],          # glass
+  [[0, -.95, .22], [0, .95, .22], [0, .95, 1.05], [0, -.95, 1.05]],        # body
+  [[0, -.95, .22], [0, .95, .22], [0, .95, .42], [0, -.95, .42]],          # bumper
+  [[0, -.93, .76], [0, -.6, .76], [0, -.6, .95], [0, -.93, .95]],          # left light
+  [[0, .6, .76], [0, .93, .76], [0, .93, .95], [0, .6, .95]],              # right light
+], dtype=np.float32).transpose(2, 0, 1)
+_TRAFFIC_PAINT = (55, 145, 181)
+
+
 class TriBatch:
   """Shapes collected over a pass and drawn in one call, in the order they were added (later over earlier). Each
   draw call costs far more in Python than its pixels do to fill, and a pass draws dozens of small quads."""
@@ -245,6 +259,9 @@ def pack_colors(rgb: tuple, alphas) -> np.ndarray:
   colors: (N,)."""
   a = np.asarray(alphas, dtype=np.float64).astype(np.int64).astype(np.uint32)
   return np.uint32(int(rgb[0]) | int(rgb[1]) << 8 | int(rgb[2]) << 16) | a << 24
+
+
+_TRAFFIC_SHADOW = pack_colors((0, 0, 0), [115])
 
 
 def fogged_packed(color: tuple, xs: np.ndarray, alphas, pal: Palette = RENDERED) -> np.ndarray:
@@ -320,6 +337,7 @@ class SceneLead:
   d_rel: float      # m ahead
   y_right: float    # m right of the device
   is_radar: bool
+  secondary: bool = False
 
 
 @dataclass
@@ -925,7 +943,7 @@ class RenderedWorld:
 
   def draw(self, rect: rl.Rectangle, model: SceneModel, leads: list[SceneLead], opts: SceneOptions,
            paint_path: PathPainter | None = None, path_half_w: float = PATH_HALF_W,
-           lane_change: LaneChangeOverlay | None = None) -> None:
+           lane_change: LaneChangeOverlay | None = None, *, neighbors: list[SceneLead] | None = None) -> None:
     """paint_path draws the path polygon (screen points, left edge near to far, then right edge far to near), so
     the path can look as it does in the camera view; without it the path is a plain translucent ribbon."""
     cam = self.camera(rect)
@@ -971,7 +989,14 @@ class RenderedWorld:
     trees = scene_trees(self._phase, lambda x: edge_bounds(model, x), max_x) if opts.scenery and bounds is not None else []
     if axes:
       trees = clear_of_side_roads(trees, [(tree.x, tree.y, tree.crown_r + SIDE_ROAD_CLEAR) for tree in trees], axes)
-    self._draw_roadside(cam, model, bounds is not None, trees, leads if opts.lead_vehicle else [], pal, axes)
+    # Neighboring cars share depth ordering with leads but never shorten the path or receive a lead tag.
+    cars = leads if opts.lead_vehicle else []
+    if neighbors and bounds is not None:
+      # The smoothed or map-blended road can be narrower or shorter than the raw model at a bend or split.
+      left, right = bounds
+      cars = cars + [car for car in neighbors if car.d_rel <= xs[-1] and
+                     np.interp(car.d_rel, xs, left) + 1. <= car.y_right <= np.interp(car.d_rel, xs, right) - 1.]
+    self._draw_roadside(cam, model, bounds is not None, trees, cars, pal, axes)
 
   # --- background --------------------------------------------------------------------------------------------
 
@@ -1278,6 +1303,14 @@ class RenderedWorld:
   def draw_lead_vehicle(self, cam: ChaseCamera, lead: SceneLead, pal: Palette = RENDERED) -> None:
     d, y = float(lead.d_rel), float(lead.y_right)
     if not self.lead_drawn(d):
+      return
+    if lead.secondary:
+      dx, dy, height = _TRAFFIC_FACES
+      faces = cam.project(d + dx, y + dy, height)
+      paint = _TRAFFIC_PAINT
+      colors = (mix(paint, (255, 255, 255), .2), pal.glass, paint, mix(paint, (0, 0, 0), .5), TAIL, TAIL)
+      packed = [_TRAFFIC_SHADOW, *(_packed(fogged(c, d, pal=pal)) for c in colors)]
+      self._quads(faces, np.concatenate(packed))
       return
     body, light = fogged(pal.car, d, pal=pal), fogged(mix(pal.car, (255, 255, 255), 0.2), d, pal=pal)
     dark, glass = fogged(mix(pal.car, (0, 0, 0), 0.5), d, pal=pal), fogged(pal.glass, d, pal=pal)

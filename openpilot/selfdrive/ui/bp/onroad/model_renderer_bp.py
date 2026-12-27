@@ -14,7 +14,8 @@ from openpilot.bluepilot.ui.lib.bp_shaders import draw_rainbow_polygon
 from openpilot.selfdrive.ui.bp.lib.ui_debug_logger import bp_ui_log
 # BluePilot: seasonal theme packs (colors.json overrides for road colors)
 from openpilot.selfdrive.ui.bp.lib import theme_pack
-from openpilot.selfdrive.ui.bp.onroad.radar_tracks_bp import draw_tracks
+from openpilot.selfdrive.ui.bp.onroad.radar_tracks_bp import draw_tracks, fresh_scan
+from openpilot.selfdrive.ui.bp.onroad.multi_car_bp import MIN_EGO_SPEED, TrafficCars
 from openpilot.selfdrive.ui.bp.lib.model_path_color_bp import (
   PARAM_KEY as MODEL_PATH_COLOR_PARAM,
   model_path_color_rgb,
@@ -62,7 +63,7 @@ from openpilot.selfdrive.ui.bp.onroad.map_roads_bp import MapRoads
 from openpilot.selfdrive.ui.bp.onroad.scenic_sky import SKY_AUTO, SkyClock
 from openpilot.selfdrive.ui.bp.onroad.rendered_world import (
   PATH_HALF_W,
-  DRIVING_SCENE_SCENIC, DRIVING_SCENES_DRAWN, migrate_scenic_scene, RenderedWorld, SceneLead, SceneModel, SceneOptions,
+  DRIVING_SCENE_RENDERED, DRIVING_SCENE_SCENIC, DRIVING_SCENES_DRAWN, migrate_scenic_scene, RenderedWorld, SceneLead, SceneModel, SceneOptions,
 )
 
 
@@ -111,6 +112,7 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
     self._custom_path_gradient = model_path_gradient(self._model_path_color)
     # BluePilot: rendered world, the drawn road scene for the Minimal Driving View (BPDrivingScene)
     self._rendered_world = RenderedWorld()
+    self._traffic = TrafficCars()
     self._map_roads = MapRoads()
     self.map_status: str | None = None   # why no map roads show, this frame
     self._sky = SkyClock(self._bp_params)
@@ -183,6 +185,7 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
     def flag(key: str) -> bool:  # unset reads as the declared default (two of these default on)
       return bool(self._bp_params.get(key, return_default=True))
 
+    self._multi_car_icons = self._driving_scene == DRIVING_SCENE_RENDERED and flag("BPMultiCarIcons")
     self._scene_opts = SceneOptions(
       road_motion=flag("BPSceneRoadMotion"),
       dashed_lines=flag("BPSceneDashedLines"),
@@ -292,8 +295,20 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
         self._sky.update(sm, ui_state.light_sensor)
         self._rendered_world.palette = self._sky.palette(self._scene_sky)
       self._update_map_roads(v_ego, yaw_rate)
-      self._rendered_world.draw(self._rect, self._scene_model, self._scene_leads(radar_state), self._scene_opts,
-                                self._paint_scene_path, self._path_half_w, lane_change=lane_change)
+      neighbors = []
+      primary_only = False
+      if self._multi_car_icons and radar_state is not None:
+        # Use this drive's actual radar source. Changing the Ford preference takes effect at the next car start.
+        from opendbc.sunnypilot.car.ford.bluepilot.radar_canfd import uses_canfd_radar
+        if ui_state.CP is not None and ui_state.CP.brand == "ford" and uses_canfd_radar(ui_state.CP, ui_state.CP_SP):
+          # A second lead can flicker beside a stationary primary. Keep just the primary sprite until we move.
+          speed = v_ego if sm.valid["carState"] and not sm["carState"].standstill else 0.
+          primary_only = speed < MIN_EGO_SPEED
+          if fresh_scan(ui_state, traffic=True):
+            neighbors = self._traffic.update(sm.logMonoTime["radarTracks"], sm["radarTracks"], radar_state, speed,
+                                             self._scene_model, self._camera_offset)
+      self._rendered_world.draw(self._rect, self._scene_model, self._scene_leads(radar_state, primary_only=primary_only), self._scene_opts,
+                                self._paint_scene_path, self._path_half_w, lane_change=lane_change, neighbors=neighbors)
       # why no map roads show: the HUD draws it in the road name's place (HudRendererBP)
       self.map_status = self._map_roads.status if self._scene_opts.map_roads else None
     else:
@@ -395,12 +410,13 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
     y_right = float(-self._lead_y_filters[0].x + self._camera_offset)
     return self._rendered_world.lead_box(self._rect, d_rel, y_right)
 
-  def _scene_leads(self, radar_state) -> list[SceneLead]:
+  def _scene_leads(self, radar_state, *, primary_only: bool = False) -> list[SceneLead]:
     """Present leads at their smoothed positions, for the rendered world to draw as cars."""
     if radar_state is None or not self._scene_opts.lead_vehicle:
       return []
     leads = []
-    for i, lead_data in enumerate((radar_state.leadOne, radar_state.leadTwo)):
+    sources = (radar_state.leadOne,) if primary_only else (radar_state.leadOne, radar_state.leadTwo)
+    for i, lead_data in enumerate(sources):
       if lead_data and lead_data.present and self._lead_was_active[i]:
         leads.append(SceneLead(float(self._lead_d_filters[i].x), float(-self._lead_y_filters[i].x + self._camera_offset),
                                self._lead_is_radar[i]))

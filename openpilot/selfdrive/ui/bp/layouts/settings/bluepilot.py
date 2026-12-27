@@ -126,6 +126,7 @@ class BluePilotLayout(Widget):
       ("BPSceneRoadMotion", self._scene_road_motion),
       ("BPSceneDashedLines", self._scene_dashed_lines),
       ("BPSceneLeadVehicle", self._scene_lead_vehicle),
+      ("BPMultiCarIcons", self._multi_car_icons),
       ("BPSceneGround", self._scene_ground),
       ("BPSceneScenery", self._scene_scenery),
       ("BPSceneMapRoads", self._scene_map_roads),
@@ -352,6 +353,13 @@ class BluePilotLayout(Widget):
       lambda: tr("Draw the lead as a car on a blue (radar) or yellow (vision) pad. The radar overlay shows as a tag beside it."),
       initial_state=self._safe_get_bool(self._params, "BPSceneLeadVehicle"),
       callback=lambda state: self._toggle_callback(state, "BPSceneLeadVehicle"),
+      icon=list_icon("icons_mici/longitudinal/car.png")
+    )
+    self._multi_car_icons = toggle_item(
+      lambda: tr("Multiple Lead Car Icons"),
+      lambda: tr("Car sprites appear for out of lane vehicles detected by Ford Radar Leads"),
+      initial_state=self._safe_get_bool(self._params, "BPMultiCarIcons"),
+      callback=lambda state: self._toggle_callback(state, "BPMultiCarIcons"),
       icon=list_icon("icons_mici/longitudinal/car.png")
     )
     self._scene_ground = toggle_item(
@@ -1107,6 +1115,7 @@ class BluePilotLayout(Widget):
         self._scene_road_motion,
         self._scene_dashed_lines,
         self._scene_lead_vehicle,
+        self._multi_car_icons,
         self._scene_ground,
         self._scene_map_roads,
       ]) +
@@ -1371,7 +1380,7 @@ class BluePilotLayout(Widget):
     scene = self._get_driving_scene(ui_state.params)
     self._driving_scene_btn.action_item.set_selected_button(scene)
     self._driving_scene_btn.action_item.set_enabled(minimal)
-    for item in (self._scene_road_motion, self._scene_dashed_lines, self._scene_lead_vehicle):
+    for item in (self._scene_road_motion, self._scene_dashed_lines, self._scene_lead_vehicle, self._multi_car_icons):
       item.action_item.set_enabled(minimal and scene == DRIVING_SCENE_RENDERED)
     rendered = minimal and scene == DRIVING_SCENE_RENDERED
     scenery = fresh["BPSceneScenery"] if "BPSceneScenery" in fresh else self._safe_get_bool(ui_state.params, "BPSceneScenery")
@@ -1580,7 +1589,7 @@ class BluePilotLayout(Widget):
 
   def _set_driving_scene(self, button_index: int):
     try:
-      self._params.put("BPDrivingScene", button_index)
+      self._params.put("BPDrivingScene", button_index, block=True)  # _update_toggles reads it back immediately
     except UnknownKeyName:
       pass
     self._update_toggles()
