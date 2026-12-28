@@ -2,22 +2,32 @@
 
 
 def check_multi_car(layout, settings, attempt):
+  from unittest.mock import patch
+
   from openpilot.common.params import Params
   from openpilot.selfdrive.ui.layouts.main import PanelType
 
   def multiple_car_icons():
     params = Params()
-    old = {key: params.get(key) for key in ("BPHideCameraView", "BPDrivingScene")}
+    old = {key: params.get(key) for key in ("BPHideCameraView", "BPDrivingScene", "FordPrefCanFdRadarLeads", "BPMultiCarIcons")}
     try:
       layout.open_settings(PanelType["BLUEPILOT"])
       page = settings._panels[PanelType["BLUEPILOT"]].instance
       rows = page._scroller._items
       assert rows[rows.index(page._scene_lead_vehicle) + 1] is page._multi_car_icons
       assert not params.get_default_value("BPMultiCarIcons")
-      for minimal, scene in ((False, 1), (True, 0), (True, 1)):
+      params.put_bool("BPMultiCarIcons", True, block=True)
+      for minimal, scene, radar in ((False, 1, True), (True, 0, True), (True, 1, False), (True, 1, True)):
+        params.put_bool("FordPrefCanFdRadarLeads", radar, block=True)
         params.put_bool("BPHideCameraView", minimal, block=True)
-        page._set_driving_scene(scene)
-        assert page._multi_car_icons.action_item.enabled == (minimal and scene == 1)
+        with patch("openpilot.selfdrive.ui.bp.layouts.settings.bluepilot.canfd_radar_supported", return_value=True):
+          page._set_driving_scene(scene)
+        assert params.get_bool("BPMultiCarIcons")
+        assert page._canfd_radar_leads.action_item.get_state() == radar
+        assert page._multi_car_icons.action_item.enabled == (minimal and scene == 1 and radar)
+      with patch("openpilot.selfdrive.ui.bp.layouts.settings.bluepilot.canfd_radar_supported", return_value=False):
+        page._update_toggles()
+        assert not page._multi_car_icons.action_item.enabled
     finally:
       for key, value in old.items():
         if value is None:
@@ -73,6 +83,13 @@ def check_traffic(view_cls, build_messages, feed, draw, attempt, send_frame, res
       with patch.object(RenderedWorld, "draw_lead_vehicle", record):
         draw(view, 8, frame)
         assert True in sprites, "no neighboring car drawn in moving traffic"
+        with patch("openpilot.selfdrive.ui.bp.onroad.model_renderer_bp.fresh_scan", return_value=False):
+          draw(view, 1, frame)
+          assert True not in sprites
+        draw(view, 1, frame)
+        assert True not in sprites, "stale confirmation survived invalid radar"
+        draw(view, 2, frame)
+        assert True in sprites
         messages["carState"].carState.standstill = True
         draw(view, 1, frame)
         assert sprites == [False], f"expected only the primary lead when stopped, got {sprites}"

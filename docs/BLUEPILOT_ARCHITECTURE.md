@@ -70,7 +70,11 @@ The comma 3X and the comma four run different UI code. Upstream's names for them
 **Driving View → Multiple Lead Car Icons** (`BPMultiCarIcons`, off by default) adds up to four blue cars
 to the 3X Minimal Rendered scene when Ford Radar Leads is active. Below 1 m/s or at standstill, only the
 primary lead can appear, if Lead Vehicle is on. Moving neighbors must stay outside the current lane and
-inside the detected road for three scans. The drawn road also limits where they appear. Radar can mistake
+inside the detected road for three consecutive scans. Confirmed cars get 0.3 m of tolerance at lane
+markings. The road edge margin stays fixed. A missing return disappears immediately, but its track can
+resume within 250 ms of the last detection. Stopping or losing valid radar clears confirmation.
+The setting requires Minimal Rendered and Vehicle → Ford Radar Leads. The radar source takes effect
+at the next car start. The drawn road also limits where cars appear. Radar can mistake
 other objects for cars. These sprites never shorten the path, receive lead readouts or affect vehicle control.
 Show Radar Tracks remains independent and can still show raw returns while parked.
 

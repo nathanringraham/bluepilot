@@ -295,7 +295,7 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
         self._sky.update(sm, ui_state.light_sensor)
         self._rendered_world.palette = self._sky.palette(self._scene_sky)
       self._update_map_roads(v_ego, yaw_rate)
-      neighbors = []
+      neighbors = None
       primary_only = False
       if self._multi_car_icons and radar_state is not None:
         # Use this drive's actual radar source. Changing the Ford preference takes effect at the next car start.
@@ -307,6 +307,8 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
           if fresh_scan(ui_state, traffic=True):
             neighbors = self._traffic.update(sm.logMonoTime["radarTracks"], sm["radarTracks"], radar_state, speed,
                                              self._scene_model, self._camera_offset)
+      if neighbors is None:
+        self._traffic.clear()
       self._rendered_world.draw(self._rect, self._scene_model, self._scene_leads(radar_state, primary_only=primary_only), self._scene_opts,
                                 self._paint_scene_path, self._path_half_w, lane_change=lane_change, neighbors=neighbors)
       # why no map roads show: the HUD draws it in the road name's place (HudRendererBP)

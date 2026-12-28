@@ -357,7 +357,7 @@ class BluePilotLayout(Widget):
     )
     self._multi_car_icons = toggle_item(
       lambda: tr("Multiple Lead Car Icons"),
-      lambda: tr("Car sprites appear for out of lane vehicles detected by Ford Radar Leads"),
+      lambda: tr("Display up to four nearby vehicles detected by Ford Radar Leads. Requires Rendered view and Ford Radar Leads."),
       initial_state=self._safe_get_bool(self._params, "BPMultiCarIcons"),
       callback=lambda state: self._toggle_callback(state, "BPMultiCarIcons"),
       icon=list_icon("icons_mici/longitudinal/car.png")
@@ -1380,9 +1380,11 @@ class BluePilotLayout(Widget):
     scene = self._get_driving_scene(ui_state.params)
     self._driving_scene_btn.action_item.set_selected_button(scene)
     self._driving_scene_btn.action_item.set_enabled(minimal)
-    for item in (self._scene_road_motion, self._scene_dashed_lines, self._scene_lead_vehicle, self._multi_car_icons):
-      item.action_item.set_enabled(minimal and scene == DRIVING_SCENE_RENDERED)
     rendered = minimal and scene == DRIVING_SCENE_RENDERED
+    for item in (self._scene_road_motion, self._scene_dashed_lines, self._scene_lead_vehicle):
+      item.action_item.set_enabled(rendered)
+    radar = self._canfd_radar_leads.action_item.get_state()
+    self._multi_car_icons.action_item.set_enabled(rendered and radar and "canfd_radar" not in self._unsupported)
     scenery = fresh["BPSceneScenery"] if "BPSceneScenery" in fresh else self._safe_get_bool(ui_state.params, "BPSceneScenery")
     self._scene_scenery.action_item.set_enabled(rendered)
     self._scene_ground.action_item.set_enabled(rendered and not scenery)

@@ -11,9 +11,10 @@ from openpilot.selfdrive.ui.bp.onroad.rendered_world import (
 MIN_EGO_SPEED = 1.0  # m/s, keep parking-speed noise from showing traffic
 MAX_CARS = 4
 CONFIRM_SCANS = 3
+LANE_TOLERANCE = .3  # m, only relax the lane margin for established tracks
 
 
-def _on_neighboring_road(model: SceneModel, xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
+def _on_neighboring_road(model: SceneModel, xs: np.ndarray, ys: np.ndarray, tolerance: float | np.ndarray) -> np.ndarray:
   """Check positions in meters forward and right against the model at their actual range."""
   path = forward_path(model.path)
   bounds = edge_bounds(model, xs)
@@ -32,21 +33,24 @@ def _on_neighboring_road(model: SceneModel, xs: np.ndarray, ys: np.ndarray) -> n
       left = np.minimum(left, lines[1] - .5)
     if lines[2] is not None and model.lane_line_probs[2] >= LANE_LINE_MIN_PROB:
       right = np.maximum(right, lines[2] + .5)
-  return inside & (np.abs(ys - center) <= 8.5) & ((ys <= left) | (ys >= right))
+  return inside & (np.abs(ys - center) <= 8.5) & ((ys <= left + tolerance) | (ys >= right - tolerance))
 
 
 class TrafficCars:
   def __init__(self):
     self._stamp = 0
-    self._tracks: dict[int, tuple[int, float, float]] = {}
-    self._confirmed: list[tuple[float, float, int]] = []
+    self._tracks: dict[int, tuple[int, float, float, int]] = {}
+    self._confirmed: list[tuple[float, float, int, float, float]] = []
+
+  def clear(self) -> None:
+    self._tracks.clear()
+    self._confirmed.clear()
 
   def update(self, stamp: int, scan, radar, speed: float, model: SceneModel, offset: float) -> list[SceneLead]:
     # Clear on a stop even between scans. Restart confirmation from scratch when moving again.
-    if not math.isfinite(speed) or speed < MIN_EGO_SPEED or not has_road_edges(model):
+    if not math.isfinite(speed) or speed < MIN_EGO_SPEED or not has_road_edges(model) or not _healthy(scan):
       self._stamp = stamp
-      self._tracks.clear()
-      self._confirmed.clear()
+      self.clear()
       return []
     if stamp != self._stamp:
       self._confirm(stamp, scan, speed, model, offset)
@@ -54,14 +58,18 @@ class TrafficCars:
     if not self._confirmed:
       return []
 
-    # Check smoothed positions against the latest model, including frames between scans.
-    xs, ys, _ = np.asarray(self._confirmed).T
-    visible = _on_neighboring_road(model, xs, ys)
+    # Test the smoothed sprite and the actual detection together. A new model can arrive between scans.
+    positions = np.asarray(self._confirmed)
+    xs, ys = np.vstack((positions[:, :2], positions[:, 3:])).T
+    visible = _on_neighboring_road(model, xs, ys, LANE_TOLERANCE).reshape(2, -1).all(axis=0)
+    for (_, _, key, _, _), show in zip(self._confirmed, visible, strict=True):
+      if not show:
+        self._tracks.pop(key, None)
     # A lead can be selected between scans. Check both IDs and positions even when the scan hasn't changed.
     leads = [lead for lead in (radar.leadOne, radar.leadTwo) if lead.present]
     cars: list[SceneLead] = []
-    for (d, y, key), show in zip(self._confirmed, visible, strict=True):
-      if not show:
+    for d, y, key, _, _ in self._confirmed:
+      if key not in self._tracks:
         continue
       if any((lead.radar and key == lead.radarTrackId) or
              (abs(lead.dRel - d) < 3 and abs(lead.yRel + y - offset) < 1.5) for lead in leads):
@@ -77,30 +85,38 @@ class TrafficCars:
     previous = self._tracks if 0 < stamp - self._stamp <= MAX_AGE_NS else {}
     self._stamp, self._tracks, self._confirmed = stamp, {}, []
     # Ford can publish a lone camera object until the radar orientation is known.
-    if not _healthy(scan) or not 2 <= len(scan.points) <= MAX_SCAN_POINTS:
+    if not 2 <= len(scan.points) <= MAX_SCAN_POINTS:
       return
 
     points = {}
     for point in scan.points:
       key, d, y = point.trackId, point.dRel, -point.yRel + offset
+      old = previous.pop(key, None)
       if not (4 <= d <= 100. and math.isfinite(y)):
         continue
       # Ford reports range rate in m/s. Only the component of ego speed along this ray closes on a fixed object.
       if not 2 < speed * d / math.hypot(d, point.yRel) + point.vRel < 70:
         continue
-      points.setdefault(key, (d, y))
+      count, old_d, old_y, last_seen = old or (0, d, y, stamp)
+      if stamp - last_seen > MAX_AGE_NS or abs(d - old_d) > 6 or abs(y - old_y) > 1.5:
+        count, old_d, old_y = 0, d, y
+      points.setdefault(key, (d, y, count, old_d, old_y))
+
+    # Remember only missing confirmed IDs. Never draw a missed return or extend its lifetime on a miss.
+    for key, track in previous.items():
+      if track[0] >= CONFIRM_SCANS and stamp - track[3] <= MAX_AGE_NS:
+        self._tracks[key] = track
     if not points:
       return
 
-    xs, ys = np.asarray(list(points.values())).T
-    for (key, (d, y)), eligible in zip(points.items(), _on_neighboring_road(model, xs, ys), strict=True):
-      if not eligible:
+    xs, ys, counts, _, _ = np.asarray(list(points.values())).T
+    eligible = _on_neighboring_road(model, xs, ys, (counts >= CONFIRM_SCANS) * LANE_TOLERANCE)
+    for (key, (d, y, count, old_d, old_y)), show in zip(points.items(), eligible, strict=True):
+      if not show:
         continue
-      count, old_d, old_y = previous.get(key, (0, d, y))
-      if abs(d - old_d) > 6 or abs(y - old_y) > 1.5:
-        count, old_d, old_y = 0, d, y
+      raw_d, raw_y = d, y
       d, y = old_d + .6 * (d - old_d), old_y + .3 * (y - old_y)
-      self._tracks[key] = count + 1, d, y
+      self._tracks[key] = count + 1, d, y, stamp
       if count + 1 >= CONFIRM_SCANS:
-        self._confirmed.append((d, y, key))
+        self._confirmed.append((d, y, key, raw_d, raw_y))
     self._confirmed.sort()

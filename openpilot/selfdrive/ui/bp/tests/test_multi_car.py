@@ -127,3 +127,61 @@ class TestTrafficCars(unittest.TestCase):
     self.model.lane_lines[2][:, 1] = 3.
     self.assertEqual(self.update(3), [])
     self.assertEqual(self.update(4), [])
+
+  def establish(self):
+    self.scan.points = [point(1, 30., 2.5), point(2, 40., 0.), point(3, 50., 0.)]
+    self.assertEqual(self.update(1), [])
+    self.assertEqual(self.update(2), [])
+    self.assertEqual(len(self.update(3)), 1)
+
+  def test_lane_margin_only_relaxes_for_established_vehicles(self):
+    self.establish()
+    self.scan.points = [point(1, 30., 2.2), point(2, 40., -2.2)]
+    for tick in range(4, 9):
+      self.assertEqual([c.d_rel for c in self.update(tick)], [30.])
+    self.scan.points[0] = point(1, 30., 1.9)
+    self.assertEqual(self.update(9), [])
+
+  def test_missing_track_is_hidden_but_can_return_within_250_ms(self):
+    self.establish()
+    car = self.scan.points.pop(0)
+    for tick in range(4, 8):
+      self.assertEqual(self.update(tick), [])
+    self.scan.points.append(car)
+    self.assertEqual(len(self.update(8)), 1)
+    self.scan.points.pop()
+    for tick in range(9, 14):
+      self.assertEqual(self.update(tick), [])
+    self.scan.points.append(car)
+    self.assertEqual(self.update(14), [])
+    self.assertEqual(self.update(15), [])
+    self.assertEqual(len(self.update(16)), 1)
+
+  def test_new_track_needs_consecutive_scans(self):
+    self.scan.points = [point(1, 30., 2.5), point(2, 40., 0.), point(3, 50., 0.)]
+    self.update(1)
+    self.update(2)
+    car = self.scan.points.pop(0)
+    self.update(3)
+    self.scan.points.append(car)
+    self.assertEqual(self.update(4), [])
+    self.assertEqual(self.update(5), [])
+    self.assertEqual(len(self.update(6)), 1)
+
+  def test_road_exit_cancels_history_even_before_smoothing(self):
+    self.establish()
+    self.model.road_edges[1][:, 1] = 3.6
+    self.scan.points[0] = point(1, 30., 2.7)
+    self.assertEqual(self.update(4), [])
+    self.model.road_edges[1][:, 1] = 9.
+    self.assertEqual(self.update(5), [])
+
+  def test_latest_detection_must_still_fit_between_scans(self):
+    self.establish()
+    self.scan.points[0] = point(1, 30., 2.7)
+    self.assertEqual(len(self.update(4)), 1)
+    self.model.road_edges[1][:, 1] = 3.6
+    self.assertEqual(self.update(4), [])
+    self.model.road_edges[1][:, 1] = 9.
+    self.assertEqual(self.update(4), [])
+    self.assertEqual(self.update(5), [])
