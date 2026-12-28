@@ -18,6 +18,12 @@ from opendbc.car.hyundai.values import HyundaiFlags
 from opendbc.sunnypilot.car.hyundai.values import HyundaiFlagsSP
 
 
+# BluePilot: check Ford primary lead agreement while approaching a stop
+from openpilot.common.bluepilot import is_bluepilot
+if is_bluepilot():
+  from openpilot.bluepilot.selfdrive.car.radar_lateral_bp import reject_adjacent_match
+# End BluePilot
+
 # Default lead acceleration decay set to 50% at 1s
 _LEAD_ACCEL_TAU = 1.5
 
@@ -162,6 +168,11 @@ def get_lead(v_ego: float, ready: bool, tracks: dict[int, Track], lead_msg: capn
     track = match_vision_to_track(v_ego, lead_msg, tracks)
   else:
     track = None
+
+  # BluePilot: only leadOne requests the low-speed override. Leave the override itself intact.
+  if is_bluepilot() and low_speed_override and track is not None and reject_adjacent_match(CP, CP_SP, v_ego, lead_msg, track, RADAR_TO_CAMERA):
+    track = None  # Use the existing vision fallback for an incompatible radar winner.
+  # End BluePilot
 
   lead_dict = {'present': False}
   if track is not None:
