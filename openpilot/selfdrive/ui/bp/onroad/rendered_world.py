@@ -209,18 +209,30 @@ def draw_strip(points, color: rl.Color) -> None:
 _QUAD_TRIS = np.array([0, 1, 2, 0, 2, 3])   # a quad given as a loop of 4 points, as two triangles
 
 
-# Simpler rear profile for neighboring traffic. Project all faces together instead of projecting every detail
-# of the primary car four more times. Each row is four (forward, right, height) corners in meters.
-_TRAFFIC_FACES = np.array([
-  [[0, -1, 0], [0, 1, 0], [4.6, 1, 0], [4.6, -1, 0]],                       # shadow
-  [[1, -.8, 1.48], [1, .8, 1.48], [3, .8, 1.48], [3, -.8, 1.48]],          # roof
-  [[0, -.9, 1.05], [0, .9, 1.05], [1, .8, 1.48], [1, -.8, 1.48]],          # glass
-  [[0, -.95, .22], [0, .95, .22], [0, .95, 1.05], [0, -.95, 1.05]],        # body
-  [[0, -.95, .22], [0, .95, .22], [0, .95, .42], [0, -.95, .42]],          # bumper
-  [[0, -.93, .76], [0, -.6, .76], [0, -.6, .95], [0, -.93, .95]],          # left light
-  [[0, .6, .76], [0, .93, .76], [0, .93, .95], [0, .6, .95]],              # right light
-], dtype=np.float32).transpose(2, 0, 1)
-_TRAFFIC_PAINT = (55, 145, 181)
+# Neighboring traffic uses one projection and one batch per car. Mirror the visible side across the car
+# for the opposite lane. Each face is a material and four (forward, right, height) corners in meters.
+_TRAFFIC_PAINTS = ((46, 166, 111), (239, 186, 49), (199, 65, 55), (55, 145, 181), (146, 99, 198))
+_SHADOW, _LIGHT, _GLASS, _BODY, _SIDE, _DARK, _TAIL, _TIRE = range(8)
+_TRAFFIC_MESH = (
+  (_SHADOW, [[0, -1, 0], [0, 1, 0], [4.6, 1, 0], [4.6, -1, 0]]),
+  (_LIGHT, [[3.7, -.95, 1.05], [3.7, .95, 1.05], [4.4, .95, 1.05], [4.4, -.95, 1.05]]),  # hood
+  (_GLASS, [[3, -.8, 1.48], [3, .8, 1.48], [3.7, .95, 1.05], [3.7, -.95, 1.05]]),
+  (_SIDE, [[0, .95, .22], [4.4, .95, .22], [4.4, .95, 1.05], [0, .95, 1.05]]),  # doors
+  (_DARK, [[0, .95, .22], [4.4, .95, .22], [4.4, .95, .36], [0, .95, .36]]),
+  (_TIRE, [[.5, .96, 0], [1.15, .96, 0], [1.15, .96, .44], [.5, .96, .44]]),
+  (_TIRE, [[3.3, .96, 0], [3.95, .96, 0], [3.95, .96, .44], [3.3, .96, .44]]),
+  (_GLASS, [[0, .95, 1.05], [3.7, .95, 1.05], [3, .8, 1.48], [1, .8, 1.48]]),  # side windows
+  (_DARK, [[1.95, .95, .36], [2.06, .95, .36], [2.06, .95, 1.05], [1.95, .95, 1.05]]),  # door seam
+  (_SIDE, [[1.95, .95, 1.05], [2.06, .95, 1.05], [2.06, .8, 1.48], [1.95, .8, 1.48]]),
+  (_LIGHT, [[1, -.8, 1.48], [1, .8, 1.48], [3, .8, 1.48], [3, -.8, 1.48]]),  # roof
+  (_GLASS, [[0, -.95, 1.05], [0, .95, 1.05], [1, .8, 1.48], [1, -.8, 1.48]]),
+  (_BODY, [[0, -.95, .22], [0, .95, .22], [0, .95, 1.05], [0, -.95, 1.05]]),
+  (_DARK, [[0, -.95, .22], [0, .95, .22], [0, .95, .42], [0, -.95, .42]]),
+  (_TAIL, [[0, -.93, .76], [0, -.6, .76], [0, -.6, .95], [0, -.93, .95]]),
+  (_TAIL, [[0, .6, .76], [0, .93, .76], [0, .93, .95], [0, .6, .95]]),
+)
+_TRAFFIC_MATERIALS = np.array([material for material, _ in _TRAFFIC_MESH])
+_TRAFFIC_FACES = np.array([face for _, face in _TRAFFIC_MESH], dtype=np.float32).transpose(2, 0, 1)
 
 
 class TriBatch:
@@ -338,6 +350,7 @@ class SceneLead:
   y_right: float    # m right of the device
   is_radar: bool
   secondary: bool = False
+  track_id: int = 0  # Stable paint for neighbors, independent of distance order.
 
 
 @dataclass
@@ -1306,11 +1319,11 @@ class RenderedWorld:
       return
     if lead.secondary:
       dx, dy, height = _TRAFFIC_FACES
-      faces = cam.project(d + dx, y + dy, height)
-      paint = _TRAFFIC_PAINT
-      colors = (mix(paint, (255, 255, 255), .2), pal.glass, paint, mix(paint, (0, 0, 0), .5), TAIL, TAIL)
+      faces = cam.project(d + dx, y - dy if y > 0 else y + dy, height)
+      paint = _TRAFFIC_PAINTS[lead.track_id % len(_TRAFFIC_PAINTS)]
+      colors = (mix(paint, (255, 255, 255), .2), pal.glass, paint, mix(paint, (0, 0, 0), .25), mix(paint, (0, 0, 0), .5), TAIL, TIRE)
       packed = [_TRAFFIC_SHADOW, *(_packed(fogged(c, d, pal=pal)) for c in colors)]
-      self._quads(faces, np.concatenate(packed))
+      self._quads(faces, np.concatenate(packed)[_TRAFFIC_MATERIALS])
       return
     body, light = fogged(pal.car, d, pal=pal), fogged(mix(pal.car, (255, 255, 255), 0.2), d, pal=pal)
     dark, glass = fogged(mix(pal.car, (0, 0, 0), 0.5), d, pal=pal), fogged(pal.glass, d, pal=pal)

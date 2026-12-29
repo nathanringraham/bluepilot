@@ -76,7 +76,7 @@ class TrafficCars:
         continue
       if any(abs(car.d_rel - d) < 5 and abs(car.y_right - y) < 1.5 for car in cars):
         continue
-      cars.append(SceneLead(d, y, True, secondary=True))
+      cars.append(SceneLead(d, y, True, secondary=True, track_id=key))
       if len(cars) == MAX_CARS:
         break
     return cars

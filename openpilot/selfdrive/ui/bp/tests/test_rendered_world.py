@@ -568,5 +568,31 @@ class TestRoadReach(unittest.TestCase):
     self.assertAlmostEqual(out.max_x, 150.0, delta=2.0)
 
 
+class TestNeighborCars(unittest.TestCase):
+  def draw_car(self, y, track_id=0):
+    from openpilot.selfdrive.ui.bp.onroad.rendered_world import SceneLead
+
+    world = RenderedWorld()
+    cam = ChaseCamera(0, 0, 2160, 1080)
+    car = SceneLead(8., y, True, secondary=True, track_id=track_id)
+    with mock.patch.object(world, "_quads") as draw:
+      world.draw_lead_vehicle(cam, car)
+    draw.assert_called_once()
+    return cam, *draw.call_args.args
+
+  def test_five_paints_repeat_by_track(self):
+    paints = [self.draw_car(3.6, i)[2].tobytes() for i in range(10)]
+    self.assertEqual(len(set(paints)), 5)
+    self.assertEqual(paints[:5], paints[5:])
+
+  def test_door_spans_the_near_side_in_both_lanes(self):
+    for side in (-1, 1):
+      cam, faces, colors = self.draw_car(side * 3.6)
+      self.assertEqual(len(faces), len(colors))
+      # From the rear bumper to the front fender, on the side facing the camera.
+      panel = cam.project([8., 12.4, 12.4, 8.], side * (3.6 - .95), [.22, .22, 1.05, 1.05])
+      self.assertTrue(any(np.allclose(face, panel) for face in faces))
+
+
 if __name__ == "__main__":
   unittest.main()

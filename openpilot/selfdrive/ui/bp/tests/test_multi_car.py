@@ -185,3 +185,11 @@ class TestTrafficCars(unittest.TestCase):
     self.model.road_edges[1][:, 1] = 9.
     self.assertEqual(self.update(4), [])
     self.assertEqual(self.update(5), [])
+
+  def test_neighbor_identity_follows_the_track_when_distance_order_changes(self):
+    self.scan.points = [point(17, 30., -3.6), point(24, 31., 3.6)]
+    for tick in range(1, 4):
+      cars = self.update(tick)
+    self.assertEqual([car.track_id for car in cars], [17, 24])
+    self.scan.points = [point(24, 29., 3.6), point(17, 32., -3.6)]
+    self.assertEqual([car.track_id for car in self.update(4)], [24, 17])

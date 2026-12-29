@@ -67,10 +67,12 @@ Everything outside these folders is upstream's.
 The comma 3X and the comma four run different UI code. Upstream's names for them are **tici** (3X) and **mici**
 (four), and you will see both in paths and class names.
 
-**Driving View → Multiple Lead Car Icons** (`BPMultiCarIcons`, off by default) adds up to four blue cars
+**Driving View → Multiple Lead Car Icons** (`BPMultiCarIcons`, off by default) adds up to four cars
 to the 3X Minimal Rendered scene when Ford Radar Leads is active. Below 1 m/s or at standstill, only the
 primary lead can appear, if Lead Vehicle is on. Moving neighbors must stay outside the current lane and
-inside the detected road for three consecutive scans. Confirmed cars get 0.3 m of tolerance at lane
+inside the detected road for three consecutive scans. Each radar track keeps one of five colors
+(green, yellow, red, blue or purple) even when cars change order. The primary lead keeps its usual color.
+Confirmed cars get 0.3 m of tolerance at lane
 markings. The road edge margin stays fixed. A missing return disappears immediately, but its track can
 resume within 250 ms of the last detection. Stopping or losing valid radar clears confirmation.
 The setting requires Minimal Rendered and Vehicle → Ford Radar Leads. The radar source takes effect
