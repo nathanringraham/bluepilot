@@ -48,6 +48,7 @@ CAM_HEIGHT = 4.0          # m above the road
 FOCAL = 1.8               # focal length, as a fraction of the view height
 HORIZON = 0.30            # horizon, as a fraction of the view height from its top
 NEAR_X = 2.0              # m: just past the bottom edge of the view
+MIN_LEAD_X = NEAR_X + 2.0  # m: closest visible lead sprite
 
 # Depth samples the road, lines and path are drawn at (denser near, where they are large on screen)
 XS = np.array([NEAR_X, 4.0, 6.0, 9.0, 12.0, 16.0, 20.0, 25.0, 31.0, 38.0, 46.0, 55.0, 66.0, 79.0,
@@ -956,7 +957,8 @@ class RenderedWorld:
 
   def draw(self, rect: rl.Rectangle, model: SceneModel, leads: list[SceneLead], opts: SceneOptions,
            paint_path: PathPainter | None = None, path_half_w: float = PATH_HALF_W,
-           lane_change: LaneChangeOverlay | None = None, *, neighbors: list[SceneLead] | None = None) -> None:
+           lane_change: LaneChangeOverlay | None = None, *, neighbors: list[SceneLead] | None = None,
+           lead_sprites: list[SceneLead] | None = None) -> None:
     """paint_path draws the path polygon (screen points, left edge near to far, then right edge far to near), so
     the path can look as it does in the camera view; without it the path is a plain translucent ribbon."""
     cam = self.camera(rect)
@@ -1003,6 +1005,9 @@ class RenderedWorld:
     if axes:
       trees = clear_of_side_roads(trees, [(tree.x, tree.y, tree.crown_r + SIDE_ROAD_CLEAR) for tree in trees], axes)
     # Neighboring cars share depth ordering with leads but never shorten the path or receive a lead tag.
+    # Keep the path cutoff above tied to the original leads, even when a close sprite is pinned.
+    if lead_sprites is not None:
+      leads = lead_sprites
     cars = leads if opts.lead_vehicle else []
     if neighbors and bounds is not None:
       # The smoothed or map-blended road can be narrower or shorter than the raw model at a bend or split.
@@ -1311,7 +1316,7 @@ class RenderedWorld:
 
   @staticmethod
   def lead_drawn(d_rel: float) -> bool:
-    return NEAR_X + 2.0 <= d_rel <= 250.0
+    return MIN_LEAD_X <= d_rel <= 250.0
 
   def draw_lead_vehicle(self, cam: ChaseCamera, lead: SceneLead, pal: Palette = RENDERED) -> None:
     d, y = float(lead.d_rel), float(lead.y_right)

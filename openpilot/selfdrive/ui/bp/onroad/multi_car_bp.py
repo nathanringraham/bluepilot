@@ -4,8 +4,9 @@ import math
 import numpy as np
 
 from openpilot.bluepilot.ui.radar_tracks import MAX_AGE_NS, MAX_SCAN_POINTS, _healthy
+from openpilot.selfdrive.ui.bp.onroad.lead_readout_bp import JUMP_FRAC, JUMP_M
 from openpilot.selfdrive.ui.bp.onroad.rendered_world import (
-  LANE_LINE_MIN_PROB, SceneLead, SceneModel, edge_bounds, forward_path, has_road_edges, lane_center, line_y,
+  LANE_LINE_MIN_PROB, MIN_LEAD_X, SceneLead, SceneModel, edge_bounds, forward_path, has_road_edges, lane_center, line_y,
 )
 
 MIN_EGO_SPEED = 1.0  # m/s, keep parking-speed noise from showing traffic
@@ -120,3 +121,40 @@ class TrafficCars:
       if count + 1 >= CONFIRM_SCANS:
         self._confirmed.append((d, y, key, raw_d, raw_y))
     self._confirmed.sort()
+
+
+class LeadSprites:
+  """Visual history of the selected radar tracks, independent of the two lead readouts."""
+
+  def __init__(self):
+    self._stamp = 0
+    self._positions: dict[int, tuple[float, float]] = {}
+
+  def clear(self) -> None:
+    self._positions.clear()
+
+  def update(self, stamp: int, radar, slots: list[SceneLead | None], offset: float) -> list[SceneLead]:
+    dt = (stamp - self._stamp) / 1e9
+    previous = self._positions if 0 <= stamp - self._stamp <= MAX_AGE_NS else {}
+    self._stamp, self._positions = stamp, {}
+    cars = []
+    for i, slot in enumerate(slots):
+      if slot is None:
+        continue
+      lead = radar.leadOne if i == 0 else radar.leadTwo
+      key = lead.radarTrackId
+      if lead.radar and key >= 0:
+        # The primary owns a shared ID. Smooth once per radar sample even if the UI redraws it.
+        if key in self._positions:
+          continue
+        d, y = lead.dRel, -lead.yRel + offset
+        old = previous.get(key)
+        if old is not None and abs(d - old[0]) <= max(JUMP_M, JUMP_FRAC * old[0]):
+          d = old[0] + dt / (.4 + dt) * (d - old[0])
+          y = old[1] + dt / (.5 + dt) * (y - old[1])
+        self._positions[key] = d, y
+        slot = SceneLead(d, y, True, track_id=key)
+      if i == 0 and 0 < slot.d_rel < MIN_LEAD_X:
+        slot = SceneLead(MIN_LEAD_X, slot.y_right, slot.is_radar, track_id=slot.track_id)
+      cars.append(slot)
+    return cars

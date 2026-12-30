@@ -193,3 +193,48 @@ class TestTrafficCars(unittest.TestCase):
     self.assertEqual([car.track_id for car in cars], [17, 24])
     self.scan.points = [point(24, 29., 3.6), point(17, 32., -3.6)]
     self.assertEqual([car.track_id for car in self.update(4)], [24, 17])
+
+
+class TestLeadSprites(unittest.TestCase):
+  def setUp(self):
+    from openpilot.selfdrive.ui.bp.onroad.multi_car_bp import LeadSprites
+    self.sprites = LeadSprites()
+
+  @staticmethod
+  def lead(key, distance, right=0.):
+    return NS(radarTrackId=key, radar=True, dRel=distance, yRel=-right)
+
+  def update(self, tick, first, second=None):
+    from openpilot.selfdrive.ui.bp.onroad.rendered_world import SceneLead
+    slots = [SceneLead(ld.dRel, -ld.yRel, ld.radar) if ld else None for ld in (first, second)]
+    return self.sprites.update(tick * 50_000_000, NS(leadOne=first, leadTwo=second), slots, 0.)
+
+  def test_primary_wins_when_two_slots_report_one_radar_track(self):
+    self.update(1, self.lead(0, 6), self.lead(2, 12))
+    cars = self.update(2, self.lead(0, 9), self.lead(0, 9))
+    self.assertEqual(len(cars), 1)
+    self.assertLess(cars[0].d_rel, 9)
+
+  def test_only_the_primary_is_pinned_and_its_measurement_is_unchanged(self):
+    primary = self.lead(1, 2.5)
+    cars = self.update(1, primary, self.lead(2, 3.))
+    self.assertEqual([car.d_rel for car in cars], [4., 3.])
+    self.assertEqual(primary.dRel, 2.5)
+    self.assertLess(self.update(2, self.lead(1, 5.))[0].d_rel, 4.1)
+
+  def test_position_follows_id_across_slots_and_expires(self):
+    self.update(1, self.lead(1, 12., 1.), self.lead(2, 10., -1.))
+    a, b = self.update(2, self.lead(2, 11.), self.lead(1, 11.))
+    self.assertLess(a.d_rel, b.d_rel)
+    self.assertLess(a.y_right, 0.)
+    self.assertGreater(b.y_right, 0.)
+    self.assertEqual(self.update(2, self.lead(2, 11.))[0], a)
+    self.assertEqual(self.update(9, self.lead(2, 12.))[0].d_rel, 12.)
+    self.sprites.clear()
+    self.assertEqual(self.update(10, self.lead(2, 13.))[0].d_rel, 13.)
+
+  def test_unknown_ids_and_vision_are_never_merged(self):
+    for radar in (False, True):
+      lead = self.lead(-1, 10.)
+      lead.radar = radar
+      self.assertEqual(len(self.update(1, lead, lead)), 2)

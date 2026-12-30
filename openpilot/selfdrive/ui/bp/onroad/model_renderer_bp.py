@@ -15,7 +15,7 @@ from openpilot.selfdrive.ui.bp.lib.ui_debug_logger import bp_ui_log
 # BluePilot: seasonal theme packs (colors.json overrides for road colors)
 from openpilot.selfdrive.ui.bp.lib import theme_pack
 from openpilot.selfdrive.ui.bp.onroad.radar_tracks_bp import draw_tracks, fresh_scan
-from openpilot.selfdrive.ui.bp.onroad.multi_car_bp import MIN_EGO_SPEED, TrafficCars
+from openpilot.selfdrive.ui.bp.onroad.multi_car_bp import MIN_EGO_SPEED, LeadSprites, TrafficCars
 from openpilot.selfdrive.ui.bp.lib.model_path_color_bp import (
   PARAM_KEY as MODEL_PATH_COLOR_PARAM,
   model_path_color_rgb,
@@ -113,6 +113,7 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
     # BluePilot: rendered world, the drawn road scene for the Minimal Driving View (BPDrivingScene)
     self._rendered_world = RenderedWorld()
     self._traffic = TrafficCars()
+    self._lead_sprites = LeadSprites()
     self._map_roads = MapRoads()
     self.map_status: str | None = None   # why no map roads show, this frame
     self._sky = SkyClock(self._bp_params)
@@ -286,6 +287,7 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
       self._dash_phase = (self._dash_phase + max(0.0, v_ego) / gui_app.target_fps) % period
 
     lane_change = self._update_lane_change(sm, model_updated)
+    primary_sprite = None
     if rendered_world:
       # BluePilot: the rendered world draws the road, lines, path and leads itself
       v_ego = sm['carState'].vEgo if sm.valid['carState'] else 0.0
@@ -296,6 +298,7 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
         self._rendered_world.palette = self._sky.palette(self._scene_sky)
       self._update_map_roads(v_ego, yaw_rate)
       neighbors = None
+      multi_car = False
       primary_only = False
       if self._multi_car_icons and radar_state is not None:
         # Use this drive's actual radar source. Changing the Ford preference takes effect at the next car start.
@@ -303,14 +306,24 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
         if ui_state.CP is not None and ui_state.CP.brand == "ford" and uses_canfd_radar(ui_state.CP, ui_state.CP_SP):
           # A second lead can flicker beside a stationary primary. Keep just the primary sprite until we move.
           speed = v_ego if sm.valid["carState"] and not sm["carState"].standstill else 0.
+          multi_car = True
           primary_only = speed < MIN_EGO_SPEED
           if fresh_scan(ui_state, traffic=True):
             neighbors = self._traffic.update(sm.logMonoTime["radarTracks"], sm["radarTracks"], radar_state, speed,
                                              self._scene_model, self._camera_offset)
       if neighbors is None:
         self._traffic.clear()
-      self._rendered_world.draw(self._rect, self._scene_model, self._scene_leads(radar_state, primary_only=primary_only), self._scene_opts,
-                                self._paint_scene_path, self._path_half_w, lane_change=lane_change, neighbors=neighbors)
+      slots = self._scene_lead_slots(radar_state, primary_only=primary_only)
+      leads = [slot for slot in slots if slot is not None]
+      sprites = None
+      if multi_car:
+        sprites = self._lead_sprites.update(sm.logMonoTime["radarState"], radar_state, slots, self._camera_offset)
+        if slots and slots[0] is not None:
+          primary_sprite = sprites[0]
+      else:
+        self._lead_sprites.clear()
+      self._rendered_world.draw(self._rect, self._scene_model, leads, self._scene_opts,
+                                self._paint_scene_path, self._path_half_w, lane_change=lane_change, neighbors=neighbors, lead_sprites=sprites)
       # why no map roads show: the HUD draws it in the road name's place (HudRendererBP)
       self.map_status = self._map_roads.status if self._scene_opts.map_roads else None
     else:
@@ -338,7 +351,7 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
       self.chevron_metrics.lead_is_radar = self._lead_is_radar
       self.chevron_metrics.overlay_scale = self._overlay_scale
       if rendered_world and self.ford_overlay_enabled:
-        primary = self._rendered_lead_box(radar_state.leadOne)
+        primary = self._rendered_lead_box(radar_state.leadOne, primary_sprite)
         self.chevron_metrics.tag_boxes = [primary, None]
       elif self.overlay_tag_active:
         self.chevron_metrics.tag_boxes = [chevron_box(lead.glow) if lead.glow else None for lead in self._lead_vehicles]
@@ -405,23 +418,28 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
     finally:
       self._path.projected_points, self._acceleration_x = saved, saved_accel
 
-  def _rendered_lead_box(self, primary) -> LeadBox | None:
+  def _rendered_lead_box(self, primary, sprite: SceneLead | None) -> LeadBox | None:
     if not self._scene_opts.lead_vehicle or not primary or not primary.present or not self._lead_was_active[0]:
       return None
+    if sprite is not None:
+      # Only the tag anchor follows the sprite. The readout still uses radarState.
+      return self._rendered_world.lead_box(self._rect, sprite.d_rel, sprite.y_right)
     d_rel = float(self._lead_d_filters[0].x)
     y_right = float(-self._lead_y_filters[0].x + self._camera_offset)
     return self._rendered_world.lead_box(self._rect, d_rel, y_right)
 
-  def _scene_leads(self, radar_state, *, primary_only: bool = False) -> list[SceneLead]:
+  def _scene_lead_slots(self, radar_state, *, primary_only: bool = False) -> list[SceneLead | None]:
     """Present leads at their smoothed positions, for the rendered world to draw as cars."""
     if radar_state is None or not self._scene_opts.lead_vehicle:
       return []
-    leads = []
+    leads: list[SceneLead | None] = []
     sources = (radar_state.leadOne,) if primary_only else (radar_state.leadOne, radar_state.leadTwo)
     for i, lead_data in enumerate(sources):
       if lead_data and lead_data.present and self._lead_was_active[i]:
         leads.append(SceneLead(float(self._lead_d_filters[i].x), float(-self._lead_y_filters[i].x + self._camera_offset),
                                self._lead_is_radar[i]))
+      else:
+        leads.append(None)
     return leads
 
   def _update_lane_change(self, sm, model_updated: bool) -> LaneChangeOverlay | None:

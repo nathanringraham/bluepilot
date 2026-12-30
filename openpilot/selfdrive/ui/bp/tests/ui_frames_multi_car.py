@@ -56,6 +56,7 @@ def check_traffic(view_cls, build_messages, feed, draw, attempt, send_frame, res
     cp.flags = int(FordFlags.CANFD)
     sp = custom.CarParamsSP.new_message(flags=FORD_SP_FLAG_CANFD_RADAR)
     values = {"BPHideCameraView": True, "BPDrivingScene": 1, "BPMultiCarIcons": True, "BPSceneLeadVehicle": True,
+              "FordPrefShowRadarLeadOverlay": True,
               "BPThemePack": "", "BPThemeAutoSeasonal": False, "CarParamsPersistent": cp.as_reader().as_builder().to_bytes(),
               "CarParamsSPPersistent": sp.to_bytes()}
     previous = {key: params.get(key) for key in values}
@@ -68,15 +69,19 @@ def check_traffic(view_cls, build_messages, feed, draw, attempt, send_frame, res
       view = view_cls()
       view.show_event()
       sprites = []
+      distances = []
       original = RenderedWorld.draw_lead_vehicle
 
       def record(world, cam, lead, pal):
         sprites.append(lead.secondary)
+        if not lead.secondary:
+          distances.append(lead.d_rel)
         original(world, cam, lead, pal)
 
       def frame():
         sprites.clear()
-        for name in ("modelV2", "radarTracks"):
+        distances.clear()
+        for name in ("modelV2", "radarTracks", "radarState"):
           messages[name].logMonoTime += 50_000_000
         send_frame()
 
@@ -93,6 +98,23 @@ def check_traffic(view_cls, build_messages, feed, draw, attempt, send_frame, res
         messages["carState"].carState.standstill = True
         draw(view, 1, frame)
         assert sprites == [False], f"expected only the primary lead when stopped, got {sprites}"
+        radar = messages["radarState"].radarState
+        for lead in (radar.leadOne, radar.leadTwo):
+          lead.radarTrackId, lead.dRel = 7, 2.5
+        draw(view, 1, frame)
+        assert distances == [4.] and radar.leadOne.dRel == 2.5
+        assert view.model_renderer.chevron_metrics.tag_boxes[0] is not None, "missing tag on pinned primary"
+        messages["carState"].carState.standstill = False
+        draw(view, 1, frame)
+        assert distances == [4.], "duplicate lead on resume"
+        view.hide_event()
+
+        params.put_bool("BPMultiCarIcons", False, block=True)
+        ui_state.update_params()
+        view = view_cls()
+        view.show_event()
+        draw(view, 2, frame)
+        assert distances == [2.5, 2.5], "toggle off must pass both original distances to the renderer"
       view.hide_event()
     finally:
       for key, value in previous.items():
