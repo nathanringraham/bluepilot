@@ -8,7 +8,7 @@ import math
 import os
 import time
 
-from bluepilot.ui.radar_tracks import MAX_AGE_NS, diagnostic_scan, extra_tracks
+from bluepilot.ui.radar_tracks import MAX_AGE_NS, _healthy, diagnostic_scan, extra_tracks
 from bluepilot.system.bluetooth import egpu_share
 from bluepilot.system.bluetooth.camera import queue_path
 
@@ -388,6 +388,7 @@ def build_frame(msgs, settings=None, held=None):
     tracks = extra_tracks(msgs.get("radarTracks"), radar, hide_close_second=True)
 
   return {
+    **(held.traffic_frame(msgs) if held is not None else {}),
     **({"radarTracks": tracks} if tracks else {}),
     "frameId": int(model.frameId),
     "path": _xyz(model.position),
@@ -471,6 +472,9 @@ class Held:
 
   def __init__(self):
     self._scan_ns = self._model_ns = None
+    self._state_ns = {}
+    self.ford_radar = False
+    self._traffic = None
     self.standstill_seconds = 0.
     self._stopped_at = None
     self._alert = None
@@ -484,6 +488,8 @@ class Held:
   def remember(self, latest, event):
     """Compare the scan and model in the same clock, including across replay segment boundaries."""
     name = event.which()
+    if name in ("radarState", "carState"):
+      self._state_ns[name] = event.logMonoTime if event.valid else None
     if name == "radarTracks":
       self._scan_ns = event.logMonoTime if event.valid else None
     elif name == "modelV2":
@@ -492,6 +498,18 @@ class Held:
 
   def scan_current(self):
     return self._scan_ns is not None and self._model_ns is not None and abs(self._model_ns - self._scan_ns) <= MAX_AGE_NS
+
+  def traffic_frame(self, msgs):
+    if not self.ford_radar or not self.scan_current() or not _healthy(msgs.get("radarTracks")) or any(
+      self._state_ns.get(name) is None or abs(self._model_ns - self._state_ns[name]) > MAX_AGE_NS or msgs.get(name) is None
+      for name in ("radarState", "carState")
+    ):
+      self._traffic = None
+      return {}
+    if self._traffic is None:
+      from bluepilot.system.bluetooth.traffic import Traffic
+      self._traffic = Traffic()
+    return {"trafficCars": self._traffic.update(msgs, self._scan_ns, self._state_ns["radarState"])}
 
   def car(self, mono_ns, standstill):
     self._now = max(self._now, mono_ns)
@@ -601,6 +619,7 @@ class OnroadSource:
     if now - self._settings_at < SETTINGS_SECONDS:
       return
     self._settings_at = now
+    self.held.ford_radar = False
     try:
       if self._params is None:
         from openpilot.common.params import Params
@@ -608,6 +627,13 @@ class OnroadSource:
       self.settings = read_settings(self._params)
     except Exception:
       self.settings = dict(DEFAULT_SETTINGS)
+    if self._params is not None:
+      try:
+        from bluepilot.system.bluetooth.traffic import active_ford_radar
+        self.held.ford_radar = active_ford_radar(self._params)
+      except Exception:
+        # Missing or unreadable active configuration leaves the original frame intact.
+        self.held.ford_radar = False
 
   def poll(self):
     """Reads what is new. The new model frame's camera time (timestampEof) when one came in, else None."""

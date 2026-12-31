@@ -80,6 +80,13 @@ at the next car start. The drawn road also limits where cars appear. Radar can m
 other objects for cars. These sprites never shorten the path, receive lead readouts or affect vehicle control.
 Show Radar Tracks remains independent and can still show raw returns while parked.
 
+On a live drive with active Ford Radar Leads, the optional BP View frame field `trafficCars`
+carries up to four display sprites independently of the 3X setting. Each has a role (primary,
+secondary or neighbor), a radar track ID for that drive (-1 when unavailable), distanceM forward
+and offsetM right. The receiver can use the same tracking colors without interpreting raw radar
+returns as vehicles. Missing, invalid or stale inputs restore the ordinary lead display. An empty
+list clears the sprites. This adds no new settings writes, control inputs or location data.
+
 **Visuals → Show Radar Tracks** (`BPShowRadarTracks`, off by default) marks additional radar returns with
 small rings on the 3X camera and rendered roads and the comma four's camera view. Dashboard and Rad Racer
 omit the rings. The switch controls the display only. It does not enable a radar reader or change the two

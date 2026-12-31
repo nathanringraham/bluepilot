@@ -26,6 +26,62 @@ class TestRadarFrames(unittest.TestCase):
   def debug_frame(self):
     return message(self.latest, Trip(), held=self.held, radar_debug=True)["frame"]
 
+  def test_only_live_ford_params_enable_traffic(self):
+    from opendbc.car.ford.values import FordFlags
+    from opendbc.car.structs import car
+    from opendbc.sunnypilot.car.ford.bluepilot.radar_canfd import FORD_SP_FLAG_CANFD_RADAR
+    from openpilot.cereal import custom
+
+    source = OnroadSource(())
+    params = {"CarParams": car.CarParams.new_message(brand="ford", flags=int(FordFlags.CANFD)).to_bytes(),
+              "CarParamsSP": custom.CarParamsSP.new_message(flags=FORD_SP_FLAG_CANFD_RADAR).to_bytes()}
+    source._params = params
+    with patch("bluepilot.system.bluetooth.onroad_frame.read_settings", return_value={}):
+      source._refresh_settings(100.)
+      self.assertTrue(source.held.ford_radar)
+      params["CarParamsSPPersistent"] = params.pop("CarParamsSP")
+      source._refresh_settings(200.)
+      self.assertFalse(source.held.ford_radar)
+
+  def test_confirmed_traffic_requires_active_ford_radar_and_fresh_messages(self):
+    model = self.model.modelV2
+    for line in [model.position, *model.laneLines, *model.roadEdges]:
+      line.x = [0., 50., 100.]
+    for edge, y in zip(model.roadEdges, (-6., 6.), strict=True):
+      edge.y = [y] * 3
+    radar = messaging.new_message("radarState", valid=True)
+    radar.radarState = self.latest["radarState"]
+    radar.radarState.leadOne.radarTrackId = 0
+    state = messaging.new_message("carState", valid=True)
+    state.carState = self.latest["carState"]
+
+    def draw():
+      self.scan.logMonoTime += 50_000_000
+      for event in (self.model, radar, state, self.scan):
+        event.logMonoTime = self.scan.logMonoTime
+        self.held.remember(self.latest, event)
+      return self.frame()
+
+    baseline = draw()
+    self.assertNotIn("trafficCars", baseline)
+    self.held.ford_radar = True
+    for _ in range(2):
+      self.assertEqual(len(draw()["trafficCars"]), 1)
+    frame = draw()
+    self.assertEqual(frame["leads"], baseline["leads"])
+    self.assertEqual([car["trackId"] for car in frame["trafficCars"]], [0, 1, 2, 3])
+    self.assertEqual(frame["trafficCars"][1]["offsetM"], -3.5)
+    state.carState.standstill = True
+    radar.radarState.leadOne.dRel = 2.
+    self.assertEqual(draw()["trafficCars"], [{"distanceM": 4., "offsetM": -.5, "trackId": 0, "role": "primary"}])
+    state.carState.standstill = False
+    self.assertEqual([c["role"] for c in draw()["trafficCars"]], ["primary", "secondary"])
+    self.model.logMonoTime += MAX_AGE_NS + 1
+    self.held.remember(self.latest, self.model)
+    self.assertNotIn("trafficCars", self.frame())
+    self.scan.valid = False
+    self.assertNotIn("trafficCars", draw())
+
   def test_debug_includes_selected_leads_and_distant_or_wide_tracks(self):
     scan = messaging.new_message("radarTracks", valid=True)
     scan.logMonoTime = self.model.logMonoTime

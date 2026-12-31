@@ -5,7 +5,7 @@ import numpy as np
 
 from openpilot.bluepilot.ui.radar_tracks import MAX_AGE_NS, MAX_SCAN_POINTS, _healthy
 from openpilot.selfdrive.ui.bp.onroad.lead_readout_bp import JUMP_FRAC, JUMP_M
-from openpilot.selfdrive.ui.bp.onroad.rendered_world import (
+from openpilot.bluepilot.ui.scene_geometry import (
   LANE_LINE_MIN_PROB, MIN_LEAD_X, SceneLead, SceneModel, edge_bounds, forward_path, has_road_edges, lane_center, line_y,
 )
 

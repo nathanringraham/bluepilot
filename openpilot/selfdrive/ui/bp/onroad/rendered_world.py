@@ -13,11 +13,14 @@ Model frame throughout: x forward from the device (m), y right (m), heights abov
 flat: model heights are ignored.
 """
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import numpy as np
 import raylib_nb as rl
 
+from openpilot.bluepilot.ui.scene_geometry import (
+  LANE_LINE_MIN_PROB, MIN_LEAD_X, NEAR_X, Edges, SceneLead, SceneModel, edge_bounds, forward_path, has_road_edges, lane_center, line_y,
+)
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.ui.bp.onroad.scenic_sky import Palette
 from openpilot.selfdrive.ui.bp.onroad.lane_change_bp import LaneChangeOverlay, draw_ribbons
@@ -47,14 +50,11 @@ CAM_X = -6.0              # m behind the device
 CAM_HEIGHT = 4.0          # m above the road
 FOCAL = 1.8               # focal length, as a fraction of the view height
 HORIZON = 0.30            # horizon, as a fraction of the view height from its top
-NEAR_X = 2.0              # m: just past the bottom edge of the view
-MIN_LEAD_X = NEAR_X + 2.0  # m: closest visible lead sprite
 
 # Depth samples the road, lines and path are drawn at (denser near, where they are large on screen)
 XS = np.array([NEAR_X, 4.0, 6.0, 9.0, 12.0, 16.0, 20.0, 25.0, 31.0, 38.0, 46.0, 55.0, 66.0, 79.0,
                94.0, 111.0, 130.0, 152.0, 176.0, 200.0], dtype=np.float32)
 
-CENTER_FROM_PROB, CENTER_FULL_PROB = 0.3, 0.6  # your lane's lines start to set the lane center, then set it alone
 LANE_REACH_FROM, LANE_REACH_FULL = 0.7, 0.9  # both lane lines must be this sure to extend the road
 REF_IDX = int(np.searchsorted(XS, 10.0))  # the depth sample a lane-center jump is judged at
 
@@ -74,8 +74,6 @@ LINE_HALF_W = 0.075
 PATH_HALF_W = 0.9
 PATH_END_ROUND = 0.45     # the path's far corners are rounded with this fraction of its half-width there (on screen)
 PATH_END_STEPS = 5        # points along each rounded corner
-PATH_MAX_HEADING = np.radians(75.0)  # a sharp turn: past this heading the path is no longer drawn by distance ahead
-LANE_LINE_MIN_PROB = 0.4   # a line this sure is drawn in full and holds the road wide enough for it
 LANE_LINE_FADE_FROM = 0.1   # below this a line is not drawn; between the two it fades
 EDGE_TAU = 0.8            # s: how slowly the road's width follows the model's road edges
 CENTER_TAU = 0.15         # s: how slowly your lane's center follows the model (short: moving across shows at once)
@@ -326,32 +324,10 @@ class ChaseCamera:
 
 
 @dataclass
-class SceneModel:
-  """The model output the scene draws: each line as (x, y) samples, plus how far ahead to draw."""
-  lane_lines: list = field(default_factory=list)      # 4 arrays (N, >=2): x forward, y right
-  lane_line_probs: np.ndarray = field(default_factory=lambda: np.zeros(4, dtype=np.float32))
-  road_edges: list = field(default_factory=list)      # 2 arrays: left, right
-  path: np.ndarray = field(default_factory=lambda: np.empty((0, 3), dtype=np.float32))
-  max_x: float = 150.0        # m of road drawn ahead
-  edge_std: float = 0.0  # uncertainty in the road edges, for map blending
-  path_max_x: float = 100.0   # m of path drawn ahead (the plan's length)
-  has_both_edge_stds: bool = False  # only use lane support with a complete pair of reported edge uncertainties
-
-
-@dataclass
 class MapRoad:
   """Your road from the map: its center line from where you are, (m along, m right) of its heading there."""
   points: np.ndarray
   width: float
-
-
-@dataclass
-class SceneLead:
-  d_rel: float      # m ahead
-  y_right: float    # m right of the device
-  is_radar: bool
-  secondary: bool = False
-  track_id: int = 0  # Stable paint for neighbors, independent of distance order.
 
 
 @dataclass
@@ -492,32 +468,7 @@ def visible_runs(points: np.ndarray) -> list[np.ndarray]:
   return [r for r in runs if len(r) >= 2]
 
 
-def line_y(line: np.ndarray, xs: np.ndarray) -> np.ndarray:
-  """A model line's lateral offset at xs; held flat behind its first point and past its last."""
-  return np.interp(xs, line[:, 0], line[:, 1]).astype(np.float32)
-
-
-def forward_path(path: np.ndarray) -> np.ndarray:
-  """The path up to where it stops heading forward.
-
-  The road and path are drawn by distance ahead (one sideways offset per distance). In a sharp turn the path swings
-  past 90 degrees and comes back toward you, and read that way it zigzags. So it ends where its heading first passes
-  PATH_MAX_HEADING or its distance ahead stops growing. Its first two points are always kept (stopped, they can
-  share one distance).
-  """
-  if path.shape[0] < 3:
-    return path
-  dx, dy = np.diff(path[:, 0]), np.diff(path[:, 1])
-  turned = np.nonzero((dx <= 0) | (np.abs(np.arctan2(dy, dx)) > PATH_MAX_HEADING))[0]
-  return path if len(turned) == 0 else path[:max(2, int(turned[0]) + 1)]
-
-
-Edges = tuple[np.ndarray, np.ndarray]
 PathPainter = Callable[[np.ndarray, np.ndarray], None]
-
-
-def has_road_edges(model: SceneModel) -> bool:
-  return len(model.road_edges) >= 2 and all(e.shape[0] >= 2 for e in model.road_edges[:2])
 
 
 def lane_support(model: SceneModel, probs: np.ndarray) -> float:
@@ -576,14 +527,6 @@ def path_leaves_road(path: np.ndarray, model: SceneModel) -> float | None:
   return float(xs[i - 1] + (xs[i] - xs[i - 1]) * d0 / (d0 - d1))
 
 
-def edge_bounds(model: SceneModel, xs: np.ndarray) -> Edges | None:
-  """The road's edges at xs as they are, for a model SceneSmoother has already widened and steadied."""
-  if not has_road_edges(model):
-    return None
-  left, right = line_y(model.road_edges[0], xs), line_y(model.road_edges[1], xs)
-  return (left, right) if np.all(right - left > 1.0) else None
-
-
 def dashed_lines(model: SceneModel, at_x: float = 20.0) -> list[bool]:
   """Which lane lines have another lane's width of road beyond them (lines between lanes).
 
@@ -602,26 +545,6 @@ def dashed_lines(model: SceneModel, at_x: float = 20.0) -> list[bool]:
     beyond = (y - edge_left) if i < 2 else (edge_right - y)
     out[i] = beyond > LANE_BEYOND_M
   return out
-
-
-def lane_center(lines: list, probs: np.ndarray, path: np.ndarray, xs: np.ndarray,
-                bounds: Edges | None = None) -> np.ndarray:
-  """Your lane's center at xs: midway between your lane's lines (sampled at xs) when both are seen; when they are
-  not, midway across the road (bounds) or, with no road edges either, your path; a blend in between, so a line
-  going unsure moves the center smoothly.
-
-  Midway across the road rather than the path: the road is drawn as distances from this center, steadied, and in a
-  turn the path changes shape faster than those distances follow, so the road would take the path's bends.
-  """
-  if bounds is not None:
-    fallback = (bounds[0] + bounds[1]) / 2
-  else:
-    path = forward_path(path)
-    fallback = line_y(path, xs) if path.shape[0] >= 2 else np.zeros_like(xs)
-  if len(lines) < 3 or lines[1] is None or lines[2] is None:
-    return fallback
-  w = float(np.clip((min(probs[1], probs[2]) - CENTER_FROM_PROB) / (CENTER_FULL_PROB - CENTER_FROM_PROB), 0.0, 1.0))
-  return w * (lines[1] + lines[2]) / 2 + (1.0 - w) * fallback
 
 
 class SceneSmoother:
