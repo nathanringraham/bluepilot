@@ -12,6 +12,7 @@ from openpilot.bluepilot.ui.scene_geometry import (
 MIN_EGO_SPEED = 1.0  # m/s, keep parking-speed noise from showing traffic
 MAX_CARS = 4
 CONFIRM_SCANS = 3
+NEAR_RANGE_MARGIN = 1.5  # m of hysteresis for an already confirmed neighbor
 LANE_TOLERANCE = .3  # m, only relax the lane margin for established tracks
 
 
@@ -59,9 +60,10 @@ class TrafficCars:
     if not self._confirmed:
       return []
 
-    # Test the smoothed sprite and the actual detection together. A new model can arrive between scans.
+    # Test the drawn sprite and the actual detection together. A new model can arrive between scans.
     positions = np.asarray(self._confirmed)
     xs, ys = np.vstack((positions[:, :2], positions[:, 3:])).T
+    xs[:len(positions)] = np.maximum(MIN_LEAD_X, xs[:len(positions)])
     visible = _on_neighboring_road(model, xs, ys, LANE_TOLERANCE).reshape(2, -1).all(axis=0)
     for (_, _, key, _, _), show in zip(self._confirmed, visible, strict=True):
       if not show:
@@ -80,6 +82,9 @@ class TrafficCars:
       cars.append(SceneLead(d, y, True, secondary=True, track_id=key))
       if len(cars) == MAX_CARS:
         break
+    # Clamp for drawing after deduplication has used the smoothed ranges.
+    for car in cars:
+      car.d_rel = max(MIN_LEAD_X, car.d_rel)
     return cars
 
   def _confirm(self, stamp: int, scan, speed: float, model: SceneModel, offset: float) -> None:
@@ -93,14 +98,15 @@ class TrafficCars:
     for point in scan.points:
       key, d, y = point.trackId, point.dRel, -point.yRel + offset
       old = previous.pop(key, None)
-      if not (4 <= d <= 100. and math.isfinite(y)):
+      count, old_d, old_y, last_seen = old or (0, d, y, stamp)
+      if stamp - last_seen > MAX_AGE_NS or abs(d - old_d) > 6 or abs(y - old_y) > 1.5:
+        count, old_d, old_y = 0, d, y
+      min_range = MIN_LEAD_X - NEAR_RANGE_MARGIN if count >= CONFIRM_SCANS else MIN_LEAD_X
+      if not (min_range <= d <= 100. and math.isfinite(y)):
         continue
       # Ford reports range rate in m/s. Only the component of ego speed along this ray closes on a fixed object.
       if not 2 < speed * d / math.hypot(d, point.yRel) + point.vRel < 70:
         continue
-      count, old_d, old_y, last_seen = old or (0, d, y, stamp)
-      if stamp - last_seen > MAX_AGE_NS or abs(d - old_d) > 6 or abs(y - old_y) > 1.5:
-        count, old_d, old_y = 0, d, y
       points.setdefault(key, (d, y, count, old_d, old_y))
 
     # Remember only missing confirmed IDs. Never draw a missed return or extend its lifetime on a miss.

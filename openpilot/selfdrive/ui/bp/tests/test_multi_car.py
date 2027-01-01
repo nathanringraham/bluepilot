@@ -4,7 +4,7 @@ from types import SimpleNamespace as NS
 import numpy as np
 
 from openpilot.selfdrive.ui.bp.onroad.multi_car_bp import TrafficCars
-from openpilot.selfdrive.ui.bp.onroad.rendered_world import SceneModel
+from openpilot.bluepilot.ui.scene_geometry import SceneModel
 
 
 def point(track, distance, right, speed=0.):
@@ -156,6 +156,36 @@ class TestTrafficCars(unittest.TestCase):
     self.assertEqual(self.update(14), [])
     self.assertEqual(self.update(15), [])
     self.assertEqual(len(self.update(16)), 1)
+
+  def test_confirmed_neighbor_stays_visible_across_near_range_jitter(self):
+    self.scan.points = [point(1, 4.5, -3.6), point(2, 3.8, 3.6)]
+    for tick in range(1, 4):
+      cars = self.update(tick)
+    self.assertEqual([c.track_id for c in cars], [1])
+    for tick, distance in enumerate((3.9, 2.9, 4.1, 3.7, 4.3), 4):
+      self.scan.points[0] = point(1, distance, -3.6)
+      cars = self.update(tick)
+      self.assertEqual([c.track_id for c in cars], [1])
+      self.assertGreaterEqual(cars[0].d_rel, 4.)
+    self.scan.points[0] = point(1, 2.4, -3.6)
+    self.assertEqual(self.update(9), [])
+    self.scan.points[0] = point(1, 4.3, -3.6)
+    self.assertEqual(self.update(10), [])
+
+  def test_expired_near_neighbor_must_confirm_again_at_full_range(self):
+    self.scan.points = [point(1, 4.5, -3.6), point(2, 30., 0.), point(3, 40., 0.)]
+    for tick in range(1, 4):
+      cars = self.update(tick)
+    self.assertEqual([c.track_id for c in cars], [1])
+    self.scan.points.pop(0)
+    for tick in range(4, 9):
+      self.assertEqual(self.update(tick), [])
+    self.scan.points.append(point(1, 3.9, -3.6))
+    self.assertEqual(self.update(9), [])
+    self.scan.points[-1] = point(1, 4.3, -3.6)
+    self.assertEqual(self.update(10), [])
+    self.assertEqual(self.update(11), [])
+    self.assertEqual([c.track_id for c in self.update(12)], [1])
 
   def test_new_track_needs_consecutive_scans(self):
     self.scan.points = [point(1, 30., 2.5), point(2, 40., 0.), point(3, 50., 0.)]

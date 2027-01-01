@@ -73,7 +73,9 @@ primary lead can appear, if Lead Vehicle is on. Moving neighbors must stay outsi
 inside the detected road for three consecutive scans. Each radar track keeps one of five colors
 (green, yellow, red, blue or purple) even when cars change order. The primary lead keeps its usual color.
 Confirmed cars get 0.3 m of tolerance at lane
-markings. The road edge margin stays fixed. A missing return disappears immediately, but its track can
+markings. The road edge margin stays fixed. Confirmed neighbors can remain at the 4 m drawing boundary
+while their detected range is at least 2.5 m. New neighbors still need at least 4 m.
+A missing return disappears immediately, but its track can
 resume within 250 ms of the last detection. Stopping or losing valid radar clears confirmation.
 The setting requires Minimal Rendered and Vehicle → Ford Radar Leads. The radar source takes effect
 at the next car start. The drawn road also limits where cars appear. Radar can mistake
